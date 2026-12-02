@@ -1,3 +1,20 @@
+# [1.35.0](https://github.com/themadorg/madmail-admin-web/compare/v1.34.0...v1.35.0) (2026-12-02)
+
+
+### Bug Fixes
+
+* **accounts:** keep local tags across URL changes ([66ad220](https://github.com/themadorg/madmail-admin-web/commit/66ad220bb740085865680934f8f799ce7aedb04d))
+* **admin:** respect deployment-protected configuration settings ([26d957e](https://github.com/themadorg/madmail-admin-web/commit/26d957e6ec310b3da53fd7f0355ebdb6eab3953b))
+* follow an admin API path change without dropping the session ([828719f](https://github.com/themadorg/madmail-admin-web/commit/828719f86f8126af989e8fd393d6d8002763e543))
+* keep the admin API origin behind a reverse proxy ([2678fcf](https://github.com/themadorg/madmail-admin-web/commit/2678fcfc4630f23af3329e90618ec8ab0d0751ce)), closes [#11](https://github.com/themadorg/madmail-admin-web/issues/11)
+
+
+### Features
+
+* add admin-only account tags in local storage ([53d88d4](https://github.com/themadorg/madmail-admin-web/commit/53d88d471378d5c7940f8584b51d68af953ef488))
+* **services:** add operator webhook settings and test delivery ([2fdb6fe](https://github.com/themadorg/madmail-admin-web/commit/2fdb6fefe51545b737ed4a8e3db123b21f3f3d8f))
+* **services:** add WebSocket mail bridge controls ([733ab80](https://github.com/themadorg/madmail-admin-web/commit/733ab80c0a54b6d539fc348029e5ef73d488fcae))
+
 # [1.34.0](https://github.com/themadorg/madmail-admin-web/compare/v1.33.0...v1.34.0) (2026-09-24)
 
 
