@@ -1,3 +1,4 @@
+import { configurationSource, protectionMessage } from '$lib/configurationPolicy';
 // Shared reactive state for the admin dashboard.
 // Uses a singleton object with $state fields so it can be exported from a module.
 
@@ -39,6 +40,7 @@ import {
 } from '$lib/adminUrl';
 import { adminConnectionKey, planAdminPathFollowUp } from '$lib/adminPathApply';
 import { saveServer } from '$lib/servers';
+import { migrateServerKey } from '$lib/userTags';
 import {
     getPageRefreshLoaders,
     normalizeRoutePath,
@@ -56,6 +58,7 @@ const TOGGLE_RESOURCE_SETTINGS: Record<string, keyof AllSettings> = {
     '/admin/services/message_retention': 'message_retention_enabled',
     '/admin/services/webimap': 'webimap_enabled',
     '/admin/services/websmtp': 'websmtp_enabled',
+    '/admin/services/websocket_bridge': 'websocket_bridge_enabled',
     '/admin/services/shadowsocks': 'ss_enabled',
     '/admin/services/ss_ws': 'ss_ws_enabled',
     '/admin/services/ss_grpc': 'ss_grpc_enabled',
@@ -85,6 +88,7 @@ const TOGGLE_RESOURCE_I18N: Record<string, string> = {
     '/admin/services/message_retention': 'svc.message_retention',
     '/admin/services/webimap': 'svc.webimap',
     '/admin/services/websmtp': 'svc.websmtp',
+    '/admin/services/websocket_bridge': 'svc.websocket_bridge',
     '/admin/services/shadowsocks': 'svc.shadowsocks',
     '/admin/services/ss_ws': 'proxy.ws',
     '/admin/services/ss_grpc': 'proxy.grpc',
@@ -375,17 +379,21 @@ class AdminState {
      * navigate to the configured path (e.g. after a CLI change) so the SPA keeps working.
      */
     /**
-     * Keep the stored admin API base URL in sync with server-side overrides
-     * (hostname, https/http port, admin path) so the bar matches madmail admin-token.
+     * Keep the stored admin API path aligned with `admin_path`.
+     * Host and port stay on the URL that reached this server. Pass
+     * `{ followListener: true }` after the operator changes the listen port
+     * in this session so the UI reconnects on that listener.
      */
-    syncConnectionBaseUrlWithSettings() {
+    syncConnectionBaseUrlWithSettings(options?: { followListener?: boolean }) {
         if (!this.connected || !this.settings || !this.baseUrl) {
             return;
         }
-        const next = applySettingsToAdminBaseUrl(this.baseUrl, this.settings);
+        const next = applySettingsToAdminBaseUrl(this.baseUrl, this.settings, options);
         if (next === this.baseUrl) {
             return;
         }
+        // Same server, new URL (port or SMTP hostname). Keep local tags with it.
+        migrateServerKey(this.baseUrl, next);
         this.baseUrl = next;
         if (typeof localStorage !== 'undefined') {
             localStorage.setItem('madmail_url', next);
@@ -860,6 +868,7 @@ class AdminState {
     }
 
     async toggleWebmailBrowserAccess(origin?: string) {
+        if (this.preventProtected("webimap_enabled", "websmtp_enabled", "webmail_cors_origins")) return;
         if (this.webmailBrowserAccessEnabled()) {
             await this.disableWebmailDev();
         } else {
@@ -867,7 +876,23 @@ class AdminState {
         }
     }
 
+    configurationSource(key: string) {
+        return configurationSource(this.settings?.configuration_sources, key);
+    }
+    isProtected(key: string): boolean { return this.configurationSource(key)?.locked ?? false; }
+    protectedResource(resource: string): string {
+        return String(TOGGLE_RESOURCE_SETTINGS[resource] ?? resource.split('/').pop() ?? '');
+    }
+    private preventProtected(...keys: string[]): boolean {
+        for (const key of keys) {
+            const message = protectionMessage(this.settings?.configuration_sources, key);
+            if (message) { this.notify(message, 'err'); return true; }
+        }
+        return false;
+    }
+
     async toggleService(resource: string, current: string) {
+        if (this.preventProtected(this.protectedResource(resource))) return;
         if (resource === '/admin/services/push') {
             return this.togglePush();
         }
@@ -897,6 +922,7 @@ class AdminState {
     }
 
     async save(key: string, value: string) {
+        if (this.preventProtected(key)) return;
         if (!this.canStartOperation()) return;
         const operation = this.beginOperation();
         const epoch = this.connectionEpoch;
@@ -945,7 +971,7 @@ class AdminState {
             // HTTP/HTTPS listener ports: restart immediately so the UI reconnects on the new port
             if ((key === 'http_port' || key === 'https_port') && res.data?.restart_required) {
                 this.patchPortSettingAfterSave(key, value);
-                this.syncConnectionBaseUrlWithSettings();
+                this.syncConnectionBaseUrlWithSettings({ followListener: true });
                 this.pendingRestart = false;
                 await this.reload();
                 return;
@@ -979,6 +1005,7 @@ class AdminState {
     }
 
     async reset(key: string) {
+        if (this.preventProtected(key)) return;
         if (!this.canStartOperation()) return;
         const operation = this.beginOperation();
         const epoch = this.connectionEpoch;
@@ -1031,7 +1058,7 @@ class AdminState {
                         is_set: res.data.is_set,
                     },
                 );
-                this.syncConnectionBaseUrlWithSettings();
+                this.syncConnectionBaseUrlWithSettings({ followListener: true });
                 this.pendingRestart = false;
                 await this.reload();
                 return;
@@ -1061,6 +1088,7 @@ class AdminState {
     }
 
     async togglePortAccess(localOnlySettingKey: string, currentAccess: string) {
+        if (this.preventProtected(localOnlySettingKey)) return;
         if (this.busy) return;
         this.busy = true;
         try {
@@ -1242,6 +1270,7 @@ class AdminState {
     }
 
     startEdit(key: string, current: string) {
+        if (this.preventProtected(key)) return;
         this.editingField = key;
         this.editValue = current;
     }
@@ -1332,6 +1361,7 @@ class AdminState {
     }
 
     async toggleAutoPurgeSeen() {
+        if (this.preventProtected('auto_purge_seen')) return;
         if (this.busy) return;
         this.busy = true;
         try {
@@ -1356,6 +1386,7 @@ class AdminState {
     }
 
     async togglePush() {
+        if (this.preventProtected('push_mode', 'push_enabled')) return;
         if (this.busy) return;
         this.busy = true;
         try {
@@ -1394,6 +1425,7 @@ class AdminState {
     }
 
     async toggleMessageRetention() {
+        if (this.preventProtected('message_retention_enabled')) return;
         if (this.busy || !this.overview?.message_retention) return;
         this.busy = true;
         try {
@@ -1420,6 +1452,7 @@ class AdminState {
     }
 
     async setMessageRetentionDays(days: number) {
+        if (this.preventProtected('message_retention')) return;
         if (this.busy || !this.overview?.message_retention) return;
         this.busy = true;
         try {
@@ -1437,6 +1470,7 @@ class AdminState {
     }
 
     async toggleTokenRequired() {
+        if (this.preventProtected('registration_token_required')) return;
         if (this.busy) return;
         this.busy = true;
         try {
@@ -1454,6 +1488,7 @@ class AdminState {
     }
 
     async toggleSharedPort(proto: 'imap' | 'smtp') {
+        if (this.preventProtected(`shared_port_${proto}`)) return;
         if (this.busy) return;
         this.busy = true;
         try {
@@ -1511,6 +1546,7 @@ class AdminState {
     }
 
     async toggleFederationEnabled() {
+        if (this.preventProtected('federation_enabled')) return;
         if (this.busy) return;
         this.busy = true;
         try {
@@ -1579,6 +1615,7 @@ class AdminState {
     }
 
     async saveFederationSize() {
+        if (this.preventProtected('max_federation_size')) return;
         const size = this.federationSizeEditValue.trim();
         if (!size || this.busy) return;
         this.busy = true;
@@ -1598,6 +1635,7 @@ class AdminState {
     }
 
     async resetFederationSize() {
+        if (this.preventProtected('max_federation_size')) return;
         if (this.busy) return;
         this.busy = true;
         try {

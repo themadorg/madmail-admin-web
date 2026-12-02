@@ -84,3 +84,12 @@ export function getPageRefreshLoaders() {
 export function normalizeRoutePath(path: string) {
     return path;
 }
+export function configurationSource() {
+    return undefined;
+}
+export function protectionMessage() {
+    return undefined;
+}
+export function migrateServerKey() {
+    return false;
+}
