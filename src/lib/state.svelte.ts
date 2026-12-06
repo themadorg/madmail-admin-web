@@ -1,3 +1,4 @@
+import { configurationSource, protectionMessage } from '$lib/configurationPolicy';
 // Shared reactive state for the admin dashboard.
 // Uses a singleton object with $state fields so it can be exported from a module.
 
@@ -6,6 +7,9 @@ import {
     fetchOverview,
     isEmbeddedAdminShell,
     isViteDevShell,
+    devProxyEnabled,
+    isLoopbackMadmailApiUrl,
+    viteDevAdminApiUrl,
     type ApiConfig,
     type StatusResponse,
     type OverviewResponse,
@@ -16,6 +20,8 @@ import {
     type SettingValue,
     type BlocklistResponse,
     type DnsListResponse,
+    type DkimResponse,
+    type DkimCheckResponse,
     type ExchangerListResponse,
     type RegistrationTokenListResponse,
     type CreateAccountResponse,
@@ -33,7 +39,9 @@ import {
     normalizeAdminApiUrl,
     normalizeAdminWebPath,
 } from '$lib/adminUrl';
+import { adminConnectionKey, planAdminPathFollowUp } from '$lib/adminPathApply';
 import { saveServer } from '$lib/servers';
+import { migrateServerKey } from '$lib/userTags';
 import {
     getPageRefreshLoaders,
     normalizeRoutePath,
@@ -51,6 +59,7 @@ const TOGGLE_RESOURCE_SETTINGS: Record<string, keyof AllSettings> = {
     '/admin/services/message_retention': 'message_retention_enabled',
     '/admin/services/webimap': 'webimap_enabled',
     '/admin/services/websmtp': 'websmtp_enabled',
+    '/admin/services/websocket_bridge': 'websocket_bridge_enabled',
     '/admin/services/shadowsocks': 'ss_enabled',
     '/admin/services/ss_ws': 'ss_ws_enabled',
     '/admin/services/ss_grpc': 'ss_grpc_enabled',
@@ -80,6 +89,7 @@ const TOGGLE_RESOURCE_I18N: Record<string, string> = {
     '/admin/services/message_retention': 'svc.message_retention',
     '/admin/services/webimap': 'svc.webimap',
     '/admin/services/websmtp': 'svc.websmtp',
+    '/admin/services/websocket_bridge': 'svc.websocket_bridge',
     '/admin/services/shadowsocks': 'svc.shadowsocks',
     '/admin/services/ss_ws': 'proxy.ws',
     '/admin/services/ss_grpc': 'proxy.grpc',
@@ -128,13 +138,19 @@ if (typeof localStorage !== 'undefined') {
     savedToken = localStorage.getItem('madmail_token') ?? '';
     if (savedUrl) {
         savedUrl = normalizeAdminApiUrl(savedUrl);
-        try {
-            if (!new URL(savedUrl).pathname.replace(/\/+$/, '')) {
-                savedUrl = savedUrl.replace(/\/+$/, '') + '/api/admin';
-            }
-            localStorage.setItem('madmail_url', savedUrl);
-        } catch { /* invalid URL */ }
     }
+    if (devProxyEnabled()) {
+        const proxyUrl = viteDevAdminApiUrl();
+        if (!savedUrl || isLoopbackMadmailApiUrl(savedUrl)) {
+            savedUrl = proxyUrl;
+        }
+    }
+    try {
+        if (savedUrl && !new URL(savedUrl).pathname.replace(/\/+$/, '')) {
+            savedUrl = savedUrl.replace(/\/+$/, '') + '/api/admin';
+            localStorage.setItem('madmail_url', savedUrl);
+        }
+    } catch { /* invalid URL */ }
 }
 
 // --- Singleton reactive store ---
@@ -162,6 +178,11 @@ class AdminState {
     blocklist = $state<BlocklistResponse | null>(null);
     endpointOverrides = $state<DnsListResponse | null>(null);
     endpointOverridesLoading = $state(false);
+    dkim = $state<DkimResponse | null>(null);
+    dkimLoading = $state(false);
+    dkimChecked = $state(false);
+    dkimCheckResult = $state<DkimCheckResponse | null>(null);
+    dkimChecking = $state(false);
     exchangers = $state<ExchangerListResponse | null>(null);
     exchangersLoading = $state(false);
     registrationTokens = $state<RegistrationTokenListResponse | null>(null);
@@ -177,7 +198,18 @@ class AdminState {
     toast = $state('');
     toastType = $state<'ok' | 'err'>('ok');
     pendingRestart = $state(false);
+    /** Admin API URL to probe after a path change that was not confirmed. */
+    pendingAdminUrl = $state('');
     reloading = $state(false);
+    /** Bumped when the signed-in server changes so old reconnect polls stop. */
+    private connectionEpoch = 0;
+    /** Origin and token that own `pendingAdminUrl`. */
+    private pendingConnectionKey = '';
+    private sessionKey = '';
+    /** Identifies the save/reset that currently owns `busy`. */
+    private operationId = 0;
+    /** Connection epoch of the operation that owns `busy`. */
+    private operationEpoch = 0;
     editingField = $state('');
     editValue = $state('');
     refreshing = $state(false);
@@ -219,6 +251,102 @@ class AdminState {
         return { baseUrl: this.baseUrl, token: this.token };
     }
 
+    /**
+     * Confirmed remounts become the live URL. Otherwise the panel stays on the
+     * current URL and remembers the saved path for the next reconnect.
+     * Returns true when the live URL changed.
+     */
+    private commitAdminPath(
+        savedPath: string,
+        data: SettingValue | undefined,
+        origin: ApiConfig,
+    ): { confirmed: boolean; destination: string } {
+        const plan = planAdminPathFollowUp(origin.baseUrl, savedPath, data);
+        if (!plan.confirmed) {
+            this.pendingAdminUrl = plan.pendingUrl ?? '';
+            this.pendingConnectionKey = adminConnectionKey(origin.baseUrl, origin.token);
+            this.pendingRestart = true;
+            this.notify(t('notify.restart_pending'), 'err');
+            return { confirmed: false, destination: plan.destination };
+        }
+        this.pendingAdminUrl = '';
+        this.pendingConnectionKey = '';
+        this.baseUrl = plan.destination;
+        localStorage.setItem('madmail_url', this.baseUrl);
+        this.pendingRestart = false;
+        return { confirmed: true, destination: plan.destination };
+    }
+
+    /** A save/reset may start when the panel is idle or the in-flight one belongs to a retired server. */
+    private canStartOperation(): boolean {
+        return !this.busy || this.operationEpoch !== this.connectionEpoch;
+    }
+
+    private beginOperation(): number {
+        this.operationId += 1;
+        this.operationEpoch = this.connectionEpoch;
+        this.busy = true;
+        return this.operationId;
+    }
+
+    private finishOperation(id: number) {
+        if (this.operationId === id) this.busy = false;
+    }
+
+    /** Forget a deferred path and stop reconnect polls from the previous server. */
+    private retireConnection() {
+        this.connectionEpoch += 1;
+        this.pendingAdminUrl = '';
+        this.pendingConnectionKey = '';
+        this.pendingRestart = false;
+    }
+
+    /** A different origin or token is a different connection. */
+    private adoptConnection(baseUrl: string, token: string) {
+        const key = adminConnectionKey(baseUrl, token);
+        if (key === this.sessionKey) return;
+        this.retireConnection();
+        this.sessionKey = key;
+    }
+
+    private pendingProbe(): ApiConfig | null {
+        if (!this.pendingAdminUrl) return null;
+        if (this.pendingConnectionKey !== adminConnectionKey(this.baseUrl, this.token)) return null;
+        return { baseUrl: this.pendingAdminUrl, token: this.token };
+    }
+
+    /**
+     * Poll `probe` until it answers. `epoch` is the connection that started the
+     * poll. A later disconnect or server switch drops the result, and a success
+     * commits `probe.baseUrl` rather than whatever pending URL is current.
+     */
+    private watchAdminPath(epoch: number, probe: ApiConfig, adoptProbedUrl: boolean) {
+        setTimeout(async () => {
+            for (let i = 0; i < 10; i++) {
+                await new Promise((r) => setTimeout(r, 2000));
+                if (epoch !== this.connectionEpoch) return;
+                const status = await api.status(probe);
+                if (epoch !== this.connectionEpoch) return;
+                if (status.data) {
+                    if (adoptProbedUrl) {
+                        this.baseUrl = probe.baseUrl;
+                        localStorage.setItem('madmail_url', this.baseUrl);
+                        if (this.pendingAdminUrl === probe.baseUrl) {
+                            this.pendingAdminUrl = '';
+                            this.pendingConnectionKey = '';
+                        }
+                        if (!this.pendingAdminUrl) this.pendingRestart = false;
+                    }
+                    this.notify(t('notify.online'));
+                    await this.refresh();
+                    return;
+                }
+            }
+            if (epoch !== this.connectionEpoch) return;
+            this.notify(t('notify.restart_pending'), 'err');
+        }, 1000);
+    }
+
     notify(msg: string, type: 'ok' | 'err' = 'ok') {
         this.toast = msg;
         this.toastType = type;
@@ -255,17 +383,21 @@ class AdminState {
      * navigate to the configured path (e.g. after a CLI change) so the SPA keeps working.
      */
     /**
-     * Keep the stored admin API base URL in sync with server-side overrides
-     * (hostname, https/http port, admin path) so the bar matches madmail admin-token.
+     * Keep the stored admin API path aligned with `admin_path`.
+     * Host and port stay on the URL that reached this server. Pass
+     * `{ followListener: true }` after the operator changes the listen port
+     * in this session so the UI reconnects on that listener.
      */
-    syncConnectionBaseUrlWithSettings() {
+    syncConnectionBaseUrlWithSettings(options?: { followListener?: boolean }) {
         if (!this.connected || !this.settings || !this.baseUrl) {
             return;
         }
-        const next = applySettingsToAdminBaseUrl(this.baseUrl, this.settings);
+        const next = applySettingsToAdminBaseUrl(this.baseUrl, this.settings, options);
         if (next === this.baseUrl) {
             return;
         }
+        // Same server, new URL (port or SMTP hostname). Keep local tags with it.
+        migrateServerKey(this.baseUrl, next);
         this.baseUrl = next;
         if (typeof localStorage !== 'undefined') {
             localStorage.setItem('madmail_url', next);
@@ -298,7 +430,9 @@ class AdminState {
 
     async connect() {
         if (!this.baseUrl || !this.token || this.connecting) return;
+        // Normalize first: adoptConnection keys the session on the final URL.
         this.baseUrl = normalizeAdminApiUrl(this.baseUrl);
+        this.adoptConnection(this.baseUrl, this.token);
         this.connecting = true;
         this.connectError = '';
         const res = await fetchOverview(this.cfg());
@@ -433,6 +567,43 @@ class AdminState {
         }
     }
 
+    async loadDkim() {
+        if (!this.connected) return;
+        this.dkimLoading = true;
+        try {
+            const res = await api.dkim(this.cfg());
+            if (res.error) {
+                if (this.isUnknownAdminResource(res)) {
+                    this.dkim = null;
+                    return;
+                }
+                this.notify(res.error, 'err');
+                return;
+            }
+            if (res.data) this.dkim = res.data;
+            if (res.version) this.serverVersion = res.version;
+        } finally {
+            this.dkimChecked = true;
+            this.dkimLoading = false;
+        }
+    }
+
+    async checkDkim() {
+        if (!this.connected) return;
+        this.dkimChecking = true;
+        try {
+            const res = await api.dkimCheck(this.cfg());
+            if (res.error) {
+                this.notify(res.error, 'err');
+                return;
+            }
+            if (res.data) this.dkimCheckResult = res.data;
+            if (res.version) this.serverVersion = res.version;
+        } finally {
+            this.dkimChecking = false;
+        }
+    }
+
     async loadRegistrationTokens() {
         if (!this.connected) return;
         const res = await api.registrationTokens(this.cfg());
@@ -544,6 +715,8 @@ class AdminState {
     }
 
     disconnect() {
+        this.retireConnection();
+        this.sessionKey = '';
         this.connected = false;
         localStorage.removeItem('madmail_url');
         localStorage.removeItem('madmail_token');
@@ -551,12 +724,181 @@ class AdminState {
         this.token = '';
         this.status = this.storage = this.settings = this.accounts = this.quota = this.blocklist = this.endpointOverrides = this.exchangers = this.registrationTokens = null;
         this.overview = null;
+        this.dkim = null;
+        this.dkimChecked = false;
+        this.dkimCheckResult = null;
+        this.dkimChecking = false;
         this.federationSettings = this.federationSize = this.federationRules = this.federationServers = null;
         this.newAccount = null;
         serverCapabilities.reset();
     }
 
+    private isUnknownAdminResource(res: { error?: string; status: number }): boolean {
+        return res.status === 404 || !!res.error?.includes('unknown resource');
+    }
+
+    private appendCorsOrigin(existing: string, origin: string): string {
+        const list = existing
+            .split(/[,\n\r]+/)
+            .map((s) => s.trim())
+            .filter(Boolean);
+        if (!list.includes(origin)) list.push(origin);
+        return list.join('\n');
+    }
+
+    private applyWebmailDevResult(webimap: string, websmtp: string, corsOrigins?: string) {
+        if (!this.settings) return;
+        this.settings.webimap_enabled = webimap;
+        this.settings.websmtp_enabled = websmtp;
+        if (corsOrigins !== undefined && this.settings.webmail_cors_origins) {
+            this.settings.webmail_cors_origins = {
+                ...this.settings.webmail_cors_origins,
+                value: corsOrigins,
+                is_set: true,
+            };
+        }
+    }
+
+    private async enableWebmailDevLegacy(origin: string): Promise<void> {
+        for (const resource of ['/admin/services/webimap', '/admin/services/websmtp'] as const) {
+            const res = await api.setToggle(this.cfg(), resource, 'enable');
+            if (res.error) {
+                this.notify(res.error, 'err');
+                return;
+            }
+            if (this.settings && res.data?.status) {
+                applyToggleToSettings(this.settings, resource, res.data.status);
+            }
+        }
+
+        const existing = this.settings?.webmail_cors_origins?.is_set
+            ? (this.settings.webmail_cors_origins.value ?? '')
+            : '';
+        const corsValue = this.appendCorsOrigin(existing, origin);
+        const corsRes = await api.setSetting(this.cfg(), 'webmail_cors_origins', corsValue);
+        if (corsRes.error) {
+            if (this.isUnknownAdminResource(corsRes)) {
+                this.applyWebmailDevResult('enabled', 'enabled');
+                this.notify(t('notify.webmail_dev_partial', { origin }), 'err');
+                return;
+            }
+            this.notify(corsRes.error, 'err');
+            return;
+        }
+        this.applyWebmailDevResult('enabled', 'enabled', corsRes.data?.value ?? corsValue);
+        this.notify(t('notify.webmail_dev_enabled', { origin }));
+    }
+
+    /** True when WebIMAP + WebSMTP are both on (browser CORS reflect mode). */
+    webmailBrowserAccessEnabled(): boolean {
+        return (
+            this.settings?.webimap_enabled === 'enabled' &&
+            this.settings?.websmtp_enabled === 'enabled'
+        );
+    }
+
+    private async disableWebmailDevLegacy(): Promise<void> {
+        for (const resource of ['/admin/services/webimap', '/admin/services/websmtp'] as const) {
+            const res = await api.setToggle(this.cfg(), resource, 'disable');
+            if (res.error) {
+                this.notify(res.error, 'err');
+                return;
+            }
+            if (this.settings && res.data?.status) {
+                applyToggleToSettings(this.settings, resource, res.data.status);
+            }
+        }
+        this.applyWebmailDevResult('disabled', 'disabled');
+        this.notify(t('notify.webmail_dev_disabled'));
+    }
+
+    async disableWebmailDev() {
+        if (this.busy) return;
+        this.busy = true;
+        try {
+            const res = await api.disableWebmailDev(this.cfg());
+            if (res.error) {
+                if (this.isUnknownAdminResource(res)) {
+                    await this.disableWebmailDevLegacy();
+                    return;
+                }
+                this.notify(res.error, 'err');
+                return;
+            }
+            if (res.data) {
+                this.applyWebmailDevResult(res.data.webimap_enabled, res.data.websmtp_enabled);
+            }
+            this.notify(t('notify.webmail_dev_disabled'));
+        } finally {
+            this.busy = false;
+        }
+    }
+
+    async enableWebmailDev(origin?: string) {
+        if (this.busy) return;
+        const trimmed = origin?.trim() ?? '';
+        this.busy = true;
+        try {
+            const res = await api.enableWebmailDev(this.cfg(), trimmed || undefined);
+            if (res.error) {
+                if (this.isUnknownAdminResource(res)) {
+                    if (!trimmed) {
+                        await this.enableWebmailDevLegacy(
+                            typeof location !== 'undefined'
+                                ? location.origin
+                                : 'http://127.0.0.1:5173',
+                        );
+                        return;
+                    }
+                    await this.enableWebmailDevLegacy(trimmed);
+                    return;
+                }
+                this.notify(res.error, 'err');
+                return;
+            }
+            if (this.settings && res.data) {
+                this.applyWebmailDevResult(
+                    res.data.webimap_enabled,
+                    res.data.websmtp_enabled,
+                    res.data.cors_origins,
+                );
+            }
+            this.notify(
+                trimmed
+                    ? t('notify.webmail_dev_enabled', { origin: trimmed })
+                    : t('notify.webmail_dev_enabled_generic'),
+            );
+        } finally {
+            this.busy = false;
+        }
+    }
+
+    async toggleWebmailBrowserAccess(origin?: string) {
+        if (this.preventProtected("webimap_enabled", "websmtp_enabled", "webmail_cors_origins")) return;
+        if (this.webmailBrowserAccessEnabled()) {
+            await this.disableWebmailDev();
+        } else {
+            await this.enableWebmailDev(origin);
+        }
+    }
+
+    configurationSource(key: string) {
+        return configurationSource(this.settings?.configuration_sources, key);
+    }
+    isProtected(key: string): boolean { return this.configurationSource(key)?.locked ?? false; }
+    protectedResource(resource: string): string {
+        return String(TOGGLE_RESOURCE_SETTINGS[resource] ?? resource.split('/').pop() ?? '');
+    }
+    private preventProtected(...keys: string[]): boolean {
+        for (const key of keys) {
+            const message = protectionMessage(this.settings?.configuration_sources, key);
+            if (message) { this.notify(message, 'err'); return true; }
+        }
+        return false;
+    }
+
     async toggleService(resource: string, current: string) {
+        if (this.preventProtected(this.protectedResource(resource))) return;
         if (resource === '/admin/services/push') {
             return this.togglePush();
         }
@@ -586,37 +928,28 @@ class AdminState {
     }
 
     async save(key: string, value: string) {
-        if (this.busy) return;
-        this.busy = true;
+        if (this.preventProtected(key)) return;
+        if (!this.canStartOperation()) return;
+        const operation = this.beginOperation();
+        const epoch = this.connectionEpoch;
+        const origin = this.cfg();
         try {
-            const res = await api.setSetting(this.cfg(), key, value);
+            const res = await api.setSetting(origin, key, value);
+            if (epoch !== this.connectionEpoch) return;
             if (res.error) { this.notify(res.error, 'err'); return; }
             if (res.data?.restart_required) this.pendingRestart = true;
             this.notify(t('notify.updated', { key }));
             this.editingField = '';
-            // If admin_path changed, reload immediately with the new URL
+            // Do not POST /admin/reload again. A confirmed remount already
+            // switched the route; another reload would target a path that
+            // may have just stopped serving. An unconfirmed change keeps the
+            // current URL and remembers the saved one for reconnect.
             if (key === 'admin_path' && value) {
-                // Remount HTTP routes on the old URL (still active until listeners restart)
-                await api.reload(this.cfg(), { scope: 'http', wait: true });
-                // Now update our baseUrl to the new path
-                const url = new URL(this.baseUrl);
-                url.pathname = value;
-                this.baseUrl = url.toString().replace(/\/+$/, '');
-                localStorage.setItem('madmail_url', this.baseUrl);
-                this.pendingRestart = false;
+                const saved = (res.data?.value || value).trim();
+                const outcome = this.commitAdminPath(saved, res.data, origin);
+                if (!outcome.confirmed) return;
                 this.notify(t('action.restarting'));
-                // Wait for service to come back on the new path
-                setTimeout(async () => {
-                    for (let i = 0; i < 10; i++) {
-                        await new Promise(r => setTimeout(r, 2000));
-                        if ((await api.status(this.cfg())).data) {
-                            this.notify(t('notify.online'));
-                            await this.refresh();
-                            return;
-                        }
-                    }
-                    this.notify(t('notify.restart_pending'), 'err');
-                }, 1000);
+                this.watchAdminPath(epoch, { baseUrl: outcome.destination, token: origin.token }, false);
                 return;
             }
             // Admin web UI path: server already remounted HTTP routes in setSetting; navigate only
@@ -644,13 +977,15 @@ class AdminState {
             // HTTP/HTTPS listener ports: restart immediately so the UI reconnects on the new port
             if ((key === 'http_port' || key === 'https_port') && res.data?.restart_required) {
                 this.patchPortSettingAfterSave(key, value);
-                this.syncConnectionBaseUrlWithSettings();
+                this.syncConnectionBaseUrlWithSettings({ followListener: true });
                 this.pendingRestart = false;
                 await this.reload();
                 return;
             }
             await this.refresh();
-        } finally { this.busy = false; }
+        } finally {
+            this.finishOperation(operation);
+        }
     }
 
     /** Update local settings snapshot so baseUrl can follow the new port before reload. */
@@ -676,33 +1011,23 @@ class AdminState {
     }
 
     async reset(key: string) {
-        if (this.busy) return;
-        this.busy = true;
+        if (this.preventProtected(key)) return;
+        if (!this.canStartOperation()) return;
+        const operation = this.beginOperation();
+        const epoch = this.connectionEpoch;
+        const origin = this.cfg();
         try {
-            const res = await api.resetSetting(this.cfg(), key);
+            const res = await api.resetSetting(origin, key);
+            if (epoch !== this.connectionEpoch) return;
             if (res.error) { this.notify(res.error, 'err'); return; }
             if (res.data?.restart_required) this.pendingRestart = true;
             this.notify(t('notify.reset', { key }));
-            // If admin_path reset, reload immediately with the default URL
             if (key === 'admin_path') {
-                await api.reload(this.cfg(), { scope: 'http', wait: true });
-                const url = new URL(this.baseUrl);
-                url.pathname = '/api/admin';
-                this.baseUrl = url.toString().replace(/\/+$/, '');
-                localStorage.setItem('madmail_url', this.baseUrl);
-                this.pendingRestart = false;
+                const saved = (res.data?.value || '/api/admin').trim() || '/api/admin';
+                const outcome = this.commitAdminPath(saved, res.data, origin);
+                if (!outcome.confirmed) return;
                 this.notify(t('action.restarting'));
-                setTimeout(async () => {
-                    for (let i = 0; i < 10; i++) {
-                        await new Promise(r => setTimeout(r, 2000));
-                        if ((await api.status(this.cfg())).data) {
-                            this.notify(t('notify.online'));
-                            await this.refresh();
-                            return;
-                        }
-                    }
-                    this.notify(t('notify.restart_pending'), 'err');
-                }, 1000);
+                this.watchAdminPath(epoch, { baseUrl: outcome.destination, token: origin.token }, false);
                 return;
             }
             if (key === 'admin_web_path') {
@@ -739,36 +1064,37 @@ class AdminState {
                         is_set: res.data.is_set,
                     },
                 );
-                this.syncConnectionBaseUrlWithSettings();
+                this.syncConnectionBaseUrlWithSettings({ followListener: true });
                 this.pendingRestart = false;
                 await this.reload();
                 return;
             }
             await this.refresh();
-        } finally { this.busy = false; }
+        } finally {
+            this.finishOperation(operation);
+        }
     }
 
     async reload() {
         this.reloading = true;
-        const res = await api.reload(this.cfg());
+        const epoch = this.connectionEpoch;
+        // Restart the process that is still mounted. Status polls use this
+        // connection's saved path, captured now so a later edit cannot redirect
+        // the result onto a URL this request did not probe.
+        const mounted = this.cfg();
+        const saved = this.pendingProbe();
+        const probe = saved ?? mounted;
+        const res = await api.reload(mounted);
         this.reloading = false;
+        if (epoch !== this.connectionEpoch) return;
         if (res.error) { this.notify(res.error, 'err'); return; }
-        this.pendingRestart = false;
+        if (!saved) this.pendingRestart = false;
         this.notify(t('action.restarting'));
-        setTimeout(async () => {
-            for (let i = 0; i < 10; i++) {
-                await new Promise(r => setTimeout(r, 2000));
-                if ((await api.status(this.cfg())).data) {
-                    this.notify(t('notify.online'));
-                    await this.refresh();
-                    return;
-                }
-            }
-            this.notify(t('notify.restart_pending'), 'err');
-        }, 1000);
+        this.watchAdminPath(epoch, probe, saved !== null);
     }
 
     async togglePortAccess(localOnlySettingKey: string, currentAccess: string) {
+        if (this.preventProtected(localOnlySettingKey)) return;
         if (this.busy) return;
         this.busy = true;
         try {
@@ -950,6 +1276,7 @@ class AdminState {
     }
 
     startEdit(key: string, current: string) {
+        if (this.preventProtected(key)) return;
         this.editingField = key;
         this.editValue = current;
     }
@@ -1040,6 +1367,7 @@ class AdminState {
     }
 
     async toggleAutoPurgeSeen() {
+        if (this.preventProtected('auto_purge_seen')) return;
         if (this.busy) return;
         this.busy = true;
         try {
@@ -1064,6 +1392,7 @@ class AdminState {
     }
 
     async togglePush() {
+        if (this.preventProtected('push_mode', 'push_enabled')) return;
         if (this.busy) return;
         this.busy = true;
         try {
@@ -1102,6 +1431,7 @@ class AdminState {
     }
 
     async toggleMessageRetention() {
+        if (this.preventProtected('message_retention_enabled')) return;
         if (this.busy || !this.overview?.message_retention) return;
         this.busy = true;
         try {
@@ -1128,6 +1458,7 @@ class AdminState {
     }
 
     async setMessageRetentionDays(days: number) {
+        if (this.preventProtected('message_retention')) return;
         if (this.busy || !this.overview?.message_retention) return;
         this.busy = true;
         try {
@@ -1145,6 +1476,7 @@ class AdminState {
     }
 
     async toggleTokenRequired() {
+        if (this.preventProtected('registration_token_required')) return;
         if (this.busy) return;
         this.busy = true;
         try {
@@ -1157,6 +1489,28 @@ class AdminState {
             }
             this.notify(
                 action === 'enable' ? t('notify.reg_tokens_required_on') : t('notify.reg_tokens_required_off'),
+            );
+        } finally { this.busy = false; }
+    }
+
+    async toggleSharedPort(proto: 'imap' | 'smtp') {
+        if (this.preventProtected(`shared_port_${proto}`)) return;
+        if (this.busy) return;
+        this.busy = true;
+        try {
+            const key = proto === 'imap' ? 'shared_port_imap' : 'shared_port_smtp';
+            const action = this.settings?.[key] ? 'disable' : 'enable';
+            const res = await api.setToggle(this.cfg(), `/admin/settings/${key}`, action);
+            if (res.error) { this.notify(res.error, 'err'); return; }
+            if (res.data?.status && this.settings) {
+                this.settings[key] = res.data.status === 'enabled';
+            }
+            if (res.data?.restart_required) this.pendingRestart = true;
+            this.notify(
+                t('notify.toggle_arrow', {
+                    service: t(`svc.shared_port_${proto}`),
+                    status: toggleStatusLabel(res.data?.status),
+                }),
             );
         } finally { this.busy = false; }
     }
@@ -1198,6 +1552,7 @@ class AdminState {
     }
 
     async toggleFederationEnabled() {
+        if (this.preventProtected('federation_enabled')) return;
         if (this.busy) return;
         this.busy = true;
         try {
@@ -1266,6 +1621,7 @@ class AdminState {
     }
 
     async saveFederationSize() {
+        if (this.preventProtected('max_federation_size')) return;
         const size = this.federationSizeEditValue.trim();
         if (!size || this.busy) return;
         this.busy = true;
@@ -1285,6 +1641,7 @@ class AdminState {
     }
 
     async resetFederationSize() {
+        if (this.preventProtected('max_federation_size')) return;
         if (this.busy) return;
         this.busy = true;
         try {

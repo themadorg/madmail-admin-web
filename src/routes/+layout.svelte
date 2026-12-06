@@ -1,4 +1,5 @@
 <script lang="ts">
+  import ConfigurationNotice from "$lib/components/ConfigurationNotice.svelte";
   import "./layout.css";
   import { page } from "$app/stores";
   import { base } from "$app/paths";
@@ -6,6 +7,7 @@
   import { prefetchRouteData } from "$lib/pageRefresh";
   import { tick, untrack } from "svelte";
   import { store } from "$lib/state.svelte";
+  import { isViteDevShell, viteDevAdminApiUrl } from "$lib/api";
   import { t, getLocale, setLocale, LOCALES, type Locale } from "$lib/i18n";
   import {
     startVersionChecker,
@@ -22,6 +24,7 @@
   import {
     buildAdminApiUrl,
     splitAdminApiUrl,
+    isLoopbackAdminHost,
     type AdminApiProtocol,
   } from "$lib/adminUrl";
   import { releaseCameraAccess } from "$lib/cameraAccess";
@@ -809,10 +812,15 @@
             type="text"
             bind:value={loginUrlRest}
             oninput={onLoginUrlRestInput}
-            placeholder={_("login.url_placeholder")}
+            placeholder={isViteDevShell()
+              ? viteDevAdminApiUrl()
+              : _("login.url_placeholder")}
             class="min-w-0 flex-1 px-3 py-2 bg-surface border border-border rounded-lg text-sm text-text placeholder-text-2/40 focus:border-accent focus:ring-1 focus:ring-accent/30 outline-none transition"
           />
         </div>
+        {#if loginProtocol === "http:" && loginUrlRest.trim() && !isLoopbackAdminHost(loginUrlRest)}
+          <p class="-mt-2 mb-3 text-xs text-warning" role="alert">{_("login.http_warning")}</p>
+        {/if}
 
         <label for="tok" class="block text-xs text-text-2 mb-1"
           >{_("login.token_label")}</label
@@ -1098,6 +1106,7 @@
       <!-- Page Content -->
       <main class="app-main flex flex-col flex-1">
         {#key $page.url.pathname}
+          <ConfigurationNotice />
           {@render children()}
         {/key}
       </main>

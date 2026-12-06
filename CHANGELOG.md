@@ -1,3 +1,55 @@
+# [1.35.0](https://github.com/themadorg/madmail-admin-web/compare/v1.34.0...v1.35.0) (2026-12-02)
+
+
+### Bug Fixes
+
+* **accounts:** keep local tags across URL changes ([66ad220](https://github.com/themadorg/madmail-admin-web/commit/66ad220bb740085865680934f8f799ce7aedb04d))
+* **admin:** respect deployment-protected configuration settings ([26d957e](https://github.com/themadorg/madmail-admin-web/commit/26d957e6ec310b3da53fd7f0355ebdb6eab3953b))
+* follow an admin API path change without dropping the session ([828719f](https://github.com/themadorg/madmail-admin-web/commit/828719f86f8126af989e8fd393d6d8002763e543))
+* keep the admin API origin behind a reverse proxy ([2678fcf](https://github.com/themadorg/madmail-admin-web/commit/2678fcfc4630f23af3329e90618ec8ab0d0751ce)), closes [#11](https://github.com/themadorg/madmail-admin-web/issues/11)
+
+
+### Features
+
+* add admin-only account tags in local storage ([53d88d4](https://github.com/themadorg/madmail-admin-web/commit/53d88d471378d5c7940f8584b51d68af953ef488))
+* **services:** add operator webhook settings and test delivery ([2fdb6fe](https://github.com/themadorg/madmail-admin-web/commit/2fdb6fefe51545b737ed4a8e3db123b21f3f3d8f))
+* **services:** add WebSocket mail bridge controls ([733ab80](https://github.com/themadorg/madmail-admin-web/commit/733ab80c0a54b6d539fc348029e5ef73d488fcae))
+
+# [1.34.0](https://github.com/themadorg/madmail-admin-web/compare/v1.33.0...v1.34.0) (2026-09-24)
+
+
+### Features
+
+* **services:** add shared-port IMAP/SMTP toggles ([e062f88](https://github.com/themadorg/madmail-admin-web/commit/e062f88acf46035e90beaf8c99caaa4e0f79b8ec))
+
+# [1.33.0](https://github.com/themadorg/madmail-admin-web/compare/v1.32.0...v1.33.0) (2026-08-25)
+
+
+### Features
+
+* **dkim:** add Check DNS and stop minting keys on global refresh ([1a4ce6b](https://github.com/themadorg/madmail-admin-web/commit/1a4ce6b7d73d8cfff2e478460a9c68c93387cb75))
+
+# [1.32.0](https://github.com/themadorg/madmail-admin-web/compare/v1.31.0...v1.32.0) (2026-08-19)
+
+
+### Features
+
+* add DKIM management interface and related functionality ([b7c6760](https://github.com/themadorg/madmail-admin-web/commit/b7c676060c3b503d9a552c6627a164a7e31a4f4b))
+
+# [1.31.0](https://github.com/themadorg/madmail-admin-web/compare/v1.30.0...v1.31.0) (2026-07-08)
+
+
+### Features
+
+* browser access toggle with enable/disable and legacy fallback ([a3fabc7](https://github.com/themadorg/madmail-admin-web/commit/a3fabc7fb0b78f892505ad5239672572d1408de6))
+
+# [1.30.0](https://github.com/themadorg/madmail-admin-web/compare/v1.29.0...v1.30.0) (2026-07-08)
+
+
+### Features
+
+* add webmail dev access, CORS origins, and TURN relay port settings ([8e43b6e](https://github.com/themadorg/madmail-admin-web/commit/8e43b6ebd34f1e88ed3fbff4731b80cef6dd0d8e))
+
 # [1.29.0](https://github.com/themadorg/madmail-admin-web/compare/v1.28.0...v1.29.0) (2026-06-15)
 
 

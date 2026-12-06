@@ -1,6 +1,6 @@
 {
 	"name": "madmail-admin-web",
-	"version": "1.29.0",
+	"version": "1.35.0",
 	"description": "Madmail server administration dashboard",
 	"author": "Madmail <admin@madmail.chat>",
 	"type": "module",
@@ -15,7 +15,8 @@
 		"dev:electron": "vite build && electron .",
 		"build:electron": "vite build && electron-builder --win --linux",
 		"build:electron:win": "vite build && electron-builder --win",
-		"build:electron:linux": "vite build && electron-builder --linux"
+		"build:electron:linux": "vite build && electron-builder --linux",
+		"test": "bun test tests/*.test.ts"
 	},
 	"devDependencies": {
 		"@semantic-release/changelog": "^6.0.3",

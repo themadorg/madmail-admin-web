@@ -4,6 +4,7 @@
   import { Pencil, RotateCcw, Dice5 } from "lucide-svelte";
   import ToggleSwitch from "$lib/components/ToggleSwitch.svelte";
   import Select from "$lib/components/Select.svelte";
+  import OperatorWebhooks from "$lib/components/OperatorWebhooks.svelte";
   import PageLoader from "$lib/components/PageLoader.svelte";
 
   function randomPath(): string {
@@ -24,6 +25,9 @@
   }
 
   let locale = $state(getLocale());
+  let webmailDevOrigin = $state(
+    typeof location !== "undefined" ? location.origin : "http://127.0.0.1:5173",
+  );
   function _(key: string, params?: Record<string, string>): string {
     void locale;
     return t(key, params);
@@ -34,6 +38,7 @@
 </script>
 
 {#if store.settings}
+  <OperatorWebhooks />
   {#snippet toggleRow(
     label: string,
     resource: string,
@@ -46,12 +51,35 @@
       <div>
         <div class="text-sm font-medium">{label}</div>
         <div class="text-xs text-text-2 font-mono">{resource}</div>
+        {#if store.isProtected(store.protectedResource(resource))}
+          <p class="text-xs text-warning">Read-only: {store.configurationSource(store.protectedResource(resource))?.source}</p>
+        {/if}
       </div>
       <ToggleSwitch
         checked={current === onLabel}
-        disabled={isWorking}
+        disabled={isWorking || store.isProtected(store.protectedResource(resource))}
         label={label}
         onclick={() => store.toggleService(resource, current)}
+      />
+    </div>
+  {/snippet}
+
+  {#snippet sharedPortRow(proto: "imap" | "smtp", enabled: boolean)}
+    <div class="ui-card ui-card--rounded ui-card-row items-start gap-3">
+      <div class="min-w-0 flex-1">
+        <div class="text-sm font-medium">{_(`svc.shared_port_${proto}`)}</div>
+        <div class="text-xs text-text-2 font-mono">
+          /admin/settings/shared_port_{proto}
+        </div>
+        <p class="text-[10px] text-text-2 leading-snug mt-1">
+          {_(`svc.shared_port_${proto}_hint`)}
+        </p>
+      </div>
+      <ToggleSwitch
+        checked={enabled}
+        disabled={isWorking || store.isProtected(`shared_port_${proto}`)}
+        label={_(`svc.shared_port_${proto}`)}
+        onclick={() => store.toggleSharedPort(proto)}
       />
     </div>
   {/snippet}
@@ -67,7 +95,10 @@
     >
       <div class="min-w-0 flex-1">
         <div class="text-sm font-medium">{label}</div>
-        {#if store.editingField === key}
+        {#if store.isProtected(key)}
+          <p class="text-xs text-warning">Read-only: {store.configurationSource(key)?.source}. Change that source and restart the service.</p>
+        {/if}
+        {#if store.editingField === key && !store.isProtected(key)}
           <div class="flex gap-2 mt-1.5">
             {#if inputType === "number"}
               <input
@@ -135,7 +166,7 @@
           </div>
         {/if}
       </div>
-      {#if store.editingField !== key}
+      {#if store.editingField !== key && !store.isProtected(key)}
         <div class="flex gap-1 shrink-0 items-center">
           {#if store.setting(key).is_set}<span
               class="w-1.5 h-1.5 rounded-full bg-warning"
@@ -162,6 +193,16 @@
       {/if}
     </div>
   {/snippet}
+
+  <div class="space-y-2">
+    {@render toggleRow(
+      _("svc.websocket_bridge"),
+      "/admin/services/websocket_bridge",
+      store.settings.websocket_bridge_enabled ?? "disabled",
+      "enabled",
+    )}
+    <p class="text-xs text-text-2">{_("svc.websocket_bridge_hint")}</p>
+  </div>
 
   <!-- Toggle Services -->
   <div class="space-y-2">
@@ -204,7 +245,7 @@
       </div>
       <ToggleSwitch
         checked={store.pushRuntimeEnabled()}
-        disabled={isWorking}
+        disabled={isWorking || store.isProtected("push_mode") || store.isProtected("push_enabled")}
         label={_("svc.push")}
         onclick={() => store.togglePush()}
       />
@@ -233,6 +274,37 @@
       store.settings.websmtp_enabled,
       "enabled",
     )}
+    {@render sharedPortRow("imap", store.settings.shared_port_imap === true)}
+    {@render sharedPortRow("smtp", store.settings.shared_port_smtp === true)}
+    <div class="ui-card ui-card--rounded ui-card-row items-start gap-3">
+      <div class="min-w-0 flex-1">
+        <div class="text-sm font-medium">{_("svc.webmail_dev")}</div>
+        <div class="text-xs text-text-2 font-mono">/admin/services/webmail_dev</div>
+        <p class="text-[10px] text-text-2 leading-snug mt-1">
+          {store.webmailBrowserAccessEnabled()
+            ? _("svc.webmail_dev_on_hint")
+            : _("svc.webmail_dev_off_hint")}
+        </p>
+        {#if !store.webmailBrowserAccessEnabled()}
+          <label class="block mt-2 text-xs text-text-2">
+            {_("svc.webmail_dev_origin_optional")}
+            <input
+              type="text"
+              bind:value={webmailDevOrigin}
+              disabled={isWorking || ["webimap_enabled", "websmtp_enabled", "webmail_cors_origins"].some(key => store.isProtected(key))}
+              class="mt-1 w-full px-2 py-1 bg-surface border border-border rounded text-xs text-text outline-none focus:border-accent font-mono"
+              placeholder="http://127.0.0.1:5173"
+            />
+          </label>
+        {/if}
+      </div>
+      <ToggleSwitch
+        checked={store.webmailBrowserAccessEnabled()}
+        disabled={isWorking || ["webimap_enabled", "websmtp_enabled", "webmail_cors_origins"].some(key => store.isProtected(key))}
+        label={_("svc.webmail_dev")}
+        onclick={() => store.toggleWebmailBrowserAccess(webmailDevOrigin)}
+      />
+    </div>
   </div>
 
   <!-- Configuration -->
@@ -240,10 +312,24 @@
     {_("svc.configuration")}
   </h3>
   <div class="space-y-2">
+    {@render editableRow(
+      "webmail_cors_origins",
+      _("svc.webmail_cors_origins"),
+      "",
+      "text",
+    )}
+    <p class="text-[10px] text-text-2 leading-snug -mt-1 mb-1 px-1">
+      {_("svc.webmail_cors_origins_hint")}
+    </p>
     {@render editableRow("smtp_hostname", _("svc.smtp_hostname"), "", "text")}
     {@render editableRow("turn_realm", _("svc.turn_realm"), "", "text")}
     {@render editableRow("turn_secret", _("svc.turn_secret"), "", "text")}
     {@render editableRow("turn_relay_ip", _("svc.turn_relay_ip"), "", "text")}
+    {@render editableRow("turn_relay_port_min", _("svc.turn_relay_port_min"), "49152", "number")}
+    {@render editableRow("turn_relay_port_max", _("svc.turn_relay_port_max"), "65535", "number")}
+    <p class="text-[10px] text-text-2 leading-snug -mt-1 mb-1 px-1">
+      {_("svc.turn_relay_ports_hint")}
+    </p>
     {@render editableRow("turn_ttl", _("svc.turn_ttl"), "", "number")}
     {@render editableRow("iroh_relay_url", _("svc.iroh_relay_url"), "", "text")}
     {@render selectRow(
@@ -298,7 +384,10 @@
   <div class="ui-card ui-card--rounded ui-card-row gap-3">
     <div class="min-w-0 flex-1">
       <div class="text-sm font-medium">{label}</div>
-      {#if store.editingField === key}
+      {#if store.isProtected(key)}
+          <p class="text-xs text-warning">Read-only: {store.configurationSource(key)?.source}. Change that source and restart the service.</p>
+        {/if}
+        {#if store.editingField === key && !store.isProtected(key)}
         <div class="flex gap-2 mt-1.5">
           <Select bind:value={store.editValue} class="flex-1 rounded">
             {#each options as opt}
@@ -327,7 +416,7 @@
         </div>
       {/if}
     </div>
-    {#if store.editingField !== key}
+    {#if store.editingField !== key && !store.isProtected(key)}
       <div class="flex gap-1 shrink-0 items-center">
         {#if store.setting(key).is_set}
           <span class="w-1.5 h-1.5 rounded-full bg-warning"></span>

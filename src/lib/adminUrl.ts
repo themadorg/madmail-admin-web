@@ -2,6 +2,25 @@ import type { AllSettings } from '$lib/api';
 
 export type AdminApiProtocol = 'https:' | 'http:';
 
+/** True for localhost, 127.0.0.0/8 and [::1], where madmail's admin listener is plain HTTP. */
+export function isLoopbackAdminHost(urlOrRest: string): boolean {
+    const host = urlOrRest
+        .trim()
+        .replace(/^[a-z]+:\/\//i, '')
+        .replace(/^\/+/, '')
+        .split(/[/?#]/)[0]
+        .replace(/^.*@/, '')
+        .replace(/:\d+$/, '')
+        .replace(/^\[|\]$/g, '')
+        .toLowerCase();
+    return host === 'localhost' || host === '::1' || /^127\.\d+\.\d+\.\d+$/.test(host);
+}
+
+/** HTTPS, except for loopback hosts. */
+function defaultProtocolFor(rest: string): AdminApiProtocol {
+    return isLoopbackAdminHost(rest) ? 'http:' : 'https:';
+}
+
 /** Split a stored or pasted admin API URL into protocol + host/path. */
 export function splitAdminApiUrl(input: string): { protocol: AdminApiProtocol; rest: string } {
     const trimmed = input.trim();
@@ -24,10 +43,12 @@ export function splitAdminApiUrl(input: string): { protocol: AdminApiProtocol; r
     }
 
     if (trimmed.startsWith('//')) {
-        return { protocol: 'https:', rest: trimmed.slice(2).replace(/\/+$/, '') };
+        const rest = trimmed.slice(2).replace(/\/+$/, '');
+        return { protocol: defaultProtocolFor(rest), rest };
     }
 
-    return { protocol: 'https:', rest: trimmed.replace(/\/+$/, '') };
+    const rest = trimmed.replace(/\/+$/, '');
+    return { protocol: defaultProtocolFor(rest), rest };
 }
 
 /** Build a full admin API URL from the login protocol selector and host/path field. */
@@ -42,14 +63,13 @@ export function buildAdminApiUrl(protocol: AdminApiProtocol, rest: string): stri
 
 /**
  * Ensure the admin API URL has a protocol. Defaults to HTTPS when omitted
- * (matches madmail admin-token output and typical deployments).
+ * (matches madmail admin-token output and typical deployments), or HTTP for
+ * loopback hosts, where the local admin listener has no TLS.
  */
-export function normalizeAdminApiUrl(
-    input: string,
-    defaultProtocol: AdminApiProtocol = 'https:',
-): string {
+export function normalizeAdminApiUrl(input: string, defaultProtocol?: AdminApiProtocol): string {
     const trimmed = input.trim();
     if (!trimmed) return '';
+    defaultProtocol ??= defaultProtocolFor(trimmed);
 
     let candidate = trimmed;
     if (!/^https?:\/\//i.test(candidate)) {
@@ -88,14 +108,25 @@ export function isUnderAdminWebPath(pathname: string, adminWebPath: string): boo
     return cur.startsWith(`${prefix}/`);
 }
 
+export interface AdminBaseUrlSyncOptions {
+    /**
+     * Copy `smtp_hostname` and the HTTP(S) listen port onto the URL.
+     * Overview and settings refresh leave this off so a reverse proxy in
+     * front of a custom listen port keeps the origin that loaded the page.
+     * The ports screen turns it on after the operator changes that listener.
+     */
+    followListener?: boolean;
+}
+
 /**
- * Recompute the admin API base URL (same inputs as the madmail admin-token
- * / buildAdminURL logic): apply DB overrides for SMTP hostname, HTTPS/HTTP
- * port, and admin API path, while keeping the current URL as the template.
+ * Recompute the admin API base URL. `admin_path` always follows the server.
+ * Host and port follow `smtp_hostname` and the listen port only when
+ * `followListener` is set, which is the madmail admin-token shape.
  */
 export function applySettingsToAdminBaseUrl(
     current: string,
     settings: AllSettings,
+    options?: AdminBaseUrlSyncOptions,
 ): string {
     let u: URL;
     try {
@@ -104,19 +135,21 @@ export function applySettingsToAdminBaseUrl(
         return current;
     }
 
-    if (settings.smtp_hostname.is_set && settings.smtp_hostname.value?.trim()) {
-        u.hostname = settings.smtp_hostname.value.trim();
-    }
-
-    if (u.protocol === 'https:') {
-        if (settings.https_port.is_set && settings.https_port.value) {
-            const p = settings.https_port.value.trim();
-            u.port = p === '443' ? '' : p;
+    if (options?.followListener) {
+        if (settings.smtp_hostname.is_set && settings.smtp_hostname.value?.trim()) {
+            u.hostname = settings.smtp_hostname.value.trim();
         }
-    } else if (u.protocol === 'http:') {
-        if (settings.http_port.is_set && settings.http_port.value) {
-            const p = settings.http_port.value.trim();
-            u.port = p === '80' ? '' : p;
+
+        if (u.protocol === 'https:') {
+            if (settings.https_port.is_set && settings.https_port.value) {
+                const p = settings.https_port.value.trim();
+                u.port = p === '443' ? '' : p;
+            }
+        } else if (u.protocol === 'http:') {
+            if (settings.http_port.is_set && settings.http_port.value) {
+                const p = settings.http_port.value.trim();
+                u.port = p === '80' ? '' : p;
+            }
         }
     }
 
