@@ -1,6 +1,11 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { applySettingsToAdminBaseUrl } from "../src/lib/adminUrl.ts";
+import {
+  applySettingsToAdminBaseUrl,
+  isLoopbackAdminHost,
+  normalizeAdminApiUrl,
+  splitAdminApiUrl,
+} from "../src/lib/adminUrl.ts";
 import type { AllSettings, SettingValue } from "../src/lib/api.ts";
 
 function setting(value: string, isSet = true): SettingValue {
@@ -117,4 +122,24 @@ test("an unset listen port or hostname is left alone", () => {
 
 test("an invalid URL is returned unchanged", () => {
     assert.equal(applySettingsToAdminBaseUrl("not a url", proxySettings), "not a url");
+});
+
+test("normalizeAdminApiUrl defaults to https, but http for loopback hosts", () => {
+  assert.equal(normalizeAdminApiUrl("mail.example.com/api/admin"), "https://mail.example.com/api/admin");
+  assert.equal(normalizeAdminApiUrl("localhost:8080/api/admin"), "http://localhost:8080/api/admin");
+  assert.equal(normalizeAdminApiUrl("127.0.0.1/api/admin"), "http://127.0.0.1/api/admin");
+  assert.equal(normalizeAdminApiUrl("[::1]:8080/api/admin"), "http://[::1]:8080/api/admin");
+  assert.equal(normalizeAdminApiUrl("https://localhost/api/admin"), "https://localhost/api/admin");
+  assert.equal(normalizeAdminApiUrl("localhost/api/admin", "https:"), "https://localhost/api/admin");
+});
+
+test("splitAdminApiUrl picks http only for loopback hosts without a scheme", () => {
+  assert.equal(splitAdminApiUrl("localhost:8080/api/admin").protocol, "http:");
+  assert.equal(splitAdminApiUrl("mail.example.com").protocol, "https:");
+});
+
+test("isLoopbackAdminHost does not treat lookalike hosts as loopback", () => {
+  assert.equal(isLoopbackAdminHost("http://localhost.evil.com/api"), false);
+  assert.equal(isLoopbackAdminHost("127.0.0.1.nip.io"), false);
+  assert.equal(isLoopbackAdminHost("http://user@localhost:8080"), true);
 });

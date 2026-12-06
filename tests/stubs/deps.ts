@@ -69,6 +69,9 @@ export function compareVersions() {
 export function applySettingsToAdminBaseUrl(url: string) {
     return url;
 }
+export function normalizeAdminApiUrl(url: string) {
+    return url;
+}
 export function isUnderAdminWebPath() {
     return false;
 }

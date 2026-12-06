@@ -36,6 +36,7 @@ import { compareVersions } from '$lib/version';
 import {
     applySettingsToAdminBaseUrl,
     isUnderAdminWebPath,
+    normalizeAdminApiUrl,
     normalizeAdminWebPath,
 } from '$lib/adminUrl';
 import { adminConnectionKey, planAdminPathFollowUp } from '$lib/adminPathApply';
@@ -135,6 +136,9 @@ let savedToken = '';
 if (typeof localStorage !== 'undefined') {
     savedUrl = localStorage.getItem('madmail_url') ?? '';
     savedToken = localStorage.getItem('madmail_token') ?? '';
+    if (savedUrl) {
+        savedUrl = normalizeAdminApiUrl(savedUrl);
+    }
     if (devProxyEnabled()) {
         const proxyUrl = viteDevAdminApiUrl();
         if (!savedUrl || isLoopbackMadmailApiUrl(savedUrl)) {
@@ -426,6 +430,8 @@ class AdminState {
 
     async connect() {
         if (!this.baseUrl || !this.token || this.connecting) return;
+        // Normalize first: adoptConnection keys the session on the final URL.
+        this.baseUrl = normalizeAdminApiUrl(this.baseUrl);
         this.adoptConnection(this.baseUrl, this.token);
         this.connecting = true;
         this.connectError = '';
