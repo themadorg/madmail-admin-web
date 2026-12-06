@@ -1,3 +1,10 @@
+## [1.35.1](https://github.com/themadorg/madmail-admin-web/compare/v1.35.0...v1.35.1) (2026-12-06)
+
+
+### Bug Fixes
+
+* **login:** add protocol selector and auto-normalize admin API URL ([24d4801](https://github.com/themadorg/madmail-admin-web/commit/24d480171f6f2b99b6646fc7d78e3d880552fc2a))
+
 # [1.35.0](https://github.com/themadorg/madmail-admin-web/compare/v1.34.0...v1.35.0) (2026-12-02)
 
 
