@@ -6,7 +6,6 @@
   import PageLoader from "$lib/components/PageLoader.svelte";
   import Select from "$lib/components/Select.svelte";
   import {
-    BANDWIDTH_CATEGORIES,
     bandwidthCategories,
     categoryBytes,
     fillBandwidthDays,
@@ -43,9 +42,10 @@
   );
 
   function categoryLabel(name: string): string {
-    return (BANDWIDTH_CATEGORIES as readonly string[]).includes(name)
-      ? _(`bw.cat_${name}`)
-      : name;
+    const key = `bw.cat_${name}`;
+    const label = _(key);
+    // A type this version has no text for.
+    return label === key ? name : label;
   }
 
   function fmtBytes(bytes: number): string {
@@ -105,7 +105,7 @@
       <h2 class="text-sm font-medium mb-1">
         {_("bw.month_title", { month: fmtMonth(site.month) })}
       </h2>
-      <p class="text-xs text-text-2 mb-3">{_("bw.hint")}</p>
+      <p class="text-xs text-text-2 mb-3">{_(site.by_category.turn_relay ? "bw.hint_calls" : "bw.hint")}</p>
 
       <div class="grid grid-cols-2 gap-3 mb-3">
         <div class="ui-card ui-card--rounded p-3">
