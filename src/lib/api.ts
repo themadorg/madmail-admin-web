@@ -9,6 +9,7 @@
 // and Vite proxies to DEV_API_PROXY_TARGET from .env (see vite.config.ts).
 
 import { serverCapabilities } from '$lib/stores/serverCapabilities.svelte';
+import type { OverrideModes, TransportModes, TransportOverride } from './federationTransport';
 
 /** Vite `make dev`: proxy on unless VITE_DEV_API_PROXY is 0/false. */
 export function devProxyEnabled(): boolean {
@@ -388,6 +389,28 @@ export interface FederationSettingsResponse {
     /** Effective `/mxdeliv` HTTP body cap (formatted). */
     federation_size_effective?: string;
     federation_size_effective_bytes?: number;
+    /** Global mode of each outbound transport. Missing on older servers. */
+    transports?: TransportModes;
+    /** Per-domain overrides. Missing on older servers. */
+    transport_overrides?: TransportOverride[];
+}
+
+export interface FederationFailureEntry {
+    domain: string;
+    reason: string;
+    count: number;
+    /** Start of the last hour with a failure (unix seconds). */
+    last_hour: number;
+}
+
+/** `GET /admin/federation/failures`: final outbound failures by domain and reason. */
+export interface FederationFailuresResponse {
+    hours: number;
+    since: number;
+    domain: string | null;
+    failures: FederationFailureEntry[];
+    total: number;
+    reasons: string[];
 }
 
 export interface FederationSizeResponse {
@@ -642,8 +665,16 @@ export const api = {
     // Federation
     federationSettings: (c: ApiConfig) =>
         apiCall<FederationSettingsResponse>(c, '/admin/settings/federation'),
-    setFederationSettings: (c: ApiConfig, opts: { enabled?: boolean; policy?: string }) =>
+    setFederationSettings: (c: ApiConfig, opts: {
+        enabled?: boolean;
+        policy?: string;
+        /** With `domain`, `transports` changes that domain's override instead of the global modes. */
+        domain?: string;
+        transports?: Partial<OverrideModes>;
+    }) =>
         apiCall<FederationSettingsResponse>(c, '/admin/settings/federation', 'POST', opts),
+    federationFailures: (c: ApiConfig, hours: number) =>
+        apiCall<FederationFailuresResponse>(c, '/admin/federation/failures', 'GET', { hours }),
     federationRules: (c: ApiConfig) =>
         apiCall<FederationRulesResponse>(c, '/admin/federation/rules'),
     addFederationRule: (c: ApiConfig, domain: string) =>

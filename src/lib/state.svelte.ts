@@ -1,3 +1,4 @@
+import type { FederationTransport, OverrideModes, TransportMode } from './federationTransport';
 import { configurationSource, protectionMessage } from '$lib/configurationPolicy';
 // Shared reactive state for the admin dashboard.
 // Uses a singleton object with $state fields so it can be exported from a module.
@@ -29,6 +30,7 @@ import {
     type FederationRulesResponse,
     type FederationServersResponse,
     type FederationSizeResponse,
+    type FederationFailuresResponse,
 } from '$lib/api';
 import { serverCapabilities } from '$lib/stores/serverCapabilities.svelte';
 import { t } from '$lib/i18n';
@@ -190,6 +192,9 @@ class AdminState {
     federationSize = $state<FederationSizeResponse | null>(null);
     federationRules = $state<FederationRulesResponse | null>(null);
     federationServers = $state<FederationServersResponse | null>(null);
+    /** Null until loaded, and on servers without the failures route. */
+    federationFailures = $state<FederationFailuresResponse | null>(null);
+    federationFailuresHours = $state(24);
     federationSectionLoading = $state(false);
     editingFederationSize = $state(false);
     federationSizeEditValue = $state('');
@@ -645,6 +650,23 @@ class AdminState {
         if (res.data) this.federationServers = res.data;
     }
 
+    async loadFederationFailures() {
+        if (!this.connected) return;
+        const hours = this.federationFailuresHours;
+        const res = await api.federationFailures(this.cfg(), hours);
+        // A newer window was picked while this request ran.
+        if (hours !== this.federationFailuresHours) return;
+        if (res.error) {
+            if (res.status === 404 || res.error.includes('unknown resource')) {
+                this.federationFailures = null;
+                return;
+            }
+            this.notify(res.error, 'err');
+            return;
+        }
+        if (res.data) this.federationFailures = res.data;
+    }
+
     /** Load summary data shown in the accounts section header. */
     async loadAccountsSection() {
         if (!this.connected) return;
@@ -671,6 +693,7 @@ class AdminState {
                 this.loadFederationSize(),
                 this.loadFederationRules(),
                 this.loadFederationServers(),
+                this.loadFederationFailures(),
                 this.loadSettings(),
             ]);
         } finally {
@@ -728,7 +751,7 @@ class AdminState {
         this.dkimChecked = false;
         this.dkimCheckResult = null;
         this.dkimChecking = false;
-        this.federationSettings = this.federationSize = this.federationRules = this.federationServers = null;
+        this.federationSettings = this.federationSize = this.federationRules = this.federationServers = this.federationFailures = null;
         this.newAccount = null;
         serverCapabilities.reset();
     }
@@ -1561,6 +1584,32 @@ class AdminState {
             if (res.error) { this.notify(res.error, 'err'); return; }
             this.notify(enabled ? t('notify.federation_on') : t('notify.federation_off'));
             await this.refresh();
+        } finally { this.busy = false; }
+    }
+
+    async setFederationTransport(name: FederationTransport, mode: TransportMode) {
+        if (this.busy) return;
+        this.busy = true;
+        try {
+            const res = await api.setFederationSettings(this.cfg(), { transports: { [name]: mode } });
+            if (res.error) { this.notify(res.error, 'err'); return; }
+            this.notify(t(mode === 'allow' ? 'notify.fed_transport_allowed' : 'notify.fed_transport_blocked', {
+                transport: name.toUpperCase(),
+            }));
+            await this.loadFederationSettings();
+        } finally { this.busy = false; }
+    }
+
+    /** Save a domain's override. All `inherit` removes it. Returns whether it was saved. */
+    async setFederationTransportOverride(domain: string, transports: Partial<OverrideModes>): Promise<boolean> {
+        if (this.busy) return false;
+        this.busy = true;
+        try {
+            const res = await api.setFederationSettings(this.cfg(), { domain, transports });
+            if (res.error) { this.notify(res.error, 'err'); return false; }
+            this.notify(t('notify.fed_transport_override', { domain }));
+            await this.loadFederationSettings();
+            return true;
         } finally { this.busy = false; }
     }
 

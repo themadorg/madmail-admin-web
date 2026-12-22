@@ -15,6 +15,8 @@
     HardDrive,
     Pencil,
     RotateCcw,
+    Route,
+    CircleAlert,
   } from "lucide-svelte";
   import FederationStatsGrid from "$lib/components/FederationStatsGrid.svelte";
   import PageLoader from "$lib/components/PageLoader.svelte";
@@ -53,6 +55,8 @@
     if (p.includes("/endpoints")) return "endpoints";
     if (p.includes("/dkim")) return "dkim";
     if (p.includes("/exchangers")) return "exchangers";
+    if (p.includes("/transports")) return "transports";
+    if (p.includes("/failures")) return "failures";
     return "rules";
   });
 
@@ -306,6 +310,29 @@
       <ArrowDownToLine size={13} />
       {_("tab.exchangers")}
     </a>
+    {#if store.federationSettings?.transports}
+      <a
+        class="tab"
+        class:active={activeTab === "transports"}
+        href="{base}/federation/transports"
+        data-sveltekit-noscroll
+      >
+        <Route size={13} />
+        {_("tab.federation_transports")}
+      </a>
+    {/if}
+    {#if store.federationFailures}
+      <a
+        class="tab"
+        class:active={activeTab === "failures"}
+        href="{base}/federation/failures"
+        data-sveltekit-noscroll
+      >
+        <CircleAlert size={13} />
+        {_("tab.federation_failures")}
+        <span class="tab-count">{store.federationFailures.total}</span>
+      </a>
+    {/if}
   </div>
 
   <div class="tab-content">
