@@ -17,6 +17,9 @@ import {
     type AllSettings,
     type AccountList,
     type QuotaStats,
+    type BandwidthMonth,
+    type BandwidthResponse,
+    type BandwidthUsersResponse,
     type SettingValue,
     type BlocklistResponse,
     type DnsListResponse,
@@ -176,6 +179,22 @@ class AdminState {
     accountsSectionLoading = $state(false);
     quota = $state<QuotaStats | null>(null);
     blocklist = $state<BlocklistResponse | null>(null);
+    /** Null until the connected server has answered. */
+    bandwidthSupported = $state<boolean | null>(null);
+    bandwidth = $state<BandwidthResponse | null>(null);
+    bandwidthLoading = $state(false);
+    /** Days to request, and the days `bandwidth` covers. */
+    bandwidthDays = $state(30);
+    bandwidthLoadedDays = $state(30);
+    bandwidthUsers = $state<BandwidthUsersResponse | null>(null);
+    bandwidthUsersLoading = $state(false);
+    bandwidthMonth = $state<BandwidthMonth>('current');
+    bandwidthUsersLimit = $state(50);
+    /** Exact account to show, or empty for the top accounts. */
+    bandwidthUsername = $state('');
+    /** Latest request of each kind. Older answers are dropped. */
+    private bandwidthRequest = 0;
+    private bandwidthUsersRequest = 0;
     endpointOverrides = $state<DnsListResponse | null>(null);
     endpointOverridesLoading = $state(false);
     dkim = $state<DkimResponse | null>(null);
@@ -541,6 +560,63 @@ class AdminState {
         if (res.version) this.serverVersion = res.version;
     }
 
+    /** `probe`: only find out whether the server has these routes, without reporting errors. */
+    async loadBandwidth({ probe = false } = {}) {
+        if (!this.connected) return;
+        const request = ++this.bandwidthRequest;
+        const days = this.bandwidthDays;
+        this.bandwidthLoading = true;
+        const res = await api.bandwidth(this.cfg(), days);
+        if (request !== this.bandwidthRequest) return;
+        this.bandwidthLoading = false;
+        if (res.error) {
+            if (this.isUnknownAdminResource(res)) {
+                this.bandwidthSupported = false;
+                return;
+            }
+            // Any other error says nothing about support: show the tab, and let the page retry.
+            this.bandwidthSupported ??= true;
+            if (!probe) this.notify(res.error, 'err');
+            return;
+        }
+        if (!res.data) return;
+        this.bandwidthSupported = true;
+        this.bandwidth = res.data;
+        this.bandwidthLoadedDays = days;
+    }
+
+    async loadBandwidthUsers() {
+        if (!this.connected || this.bandwidthSupported === false) return;
+        const request = ++this.bandwidthUsersRequest;
+        this.bandwidthUsersLoading = true;
+        const res = await api.bandwidthUsers(this.cfg(), {
+            month: this.bandwidthMonth,
+            limit: this.bandwidthUsersLimit,
+            username: this.bandwidthUsername || undefined,
+        });
+        if (request !== this.bandwidthUsersRequest) return;
+        this.bandwidthUsersLoading = false;
+        if (res.error) {
+            // `loadBandwidth` reports servers without these routes.
+            if (!this.isUnknownAdminResource(res)) this.notify(res.error, 'err');
+            return;
+        }
+        if (res.data) this.bandwidthUsers = res.data;
+    }
+
+    private resetBandwidth() {
+        // Drops answers still on their way from the previous server.
+        this.bandwidthRequest += 1;
+        this.bandwidthUsersRequest += 1;
+        this.bandwidthSupported = null;
+        this.bandwidth = null;
+        this.bandwidthUsers = null;
+        this.bandwidthLoading = this.bandwidthUsersLoading = false;
+        this.bandwidthUsername = '';
+        this.bandwidthMonth = 'current';
+        this.bandwidthUsersLimit = 50;
+    }
+
     async loadEndpointOverrides() {
         if (!this.connected) return;
         this.endpointOverridesLoading = true;
@@ -724,6 +800,7 @@ class AdminState {
         this.token = '';
         this.status = this.storage = this.settings = this.accounts = this.quota = this.blocklist = this.endpointOverrides = this.exchangers = this.registrationTokens = null;
         this.overview = null;
+        this.resetBandwidth();
         this.dkim = null;
         this.dkimChecked = false;
         this.dkimCheckResult = null;

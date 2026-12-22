@@ -11,6 +11,8 @@ export type PageRefreshTarget = {
 	loadEndpointOverrides: () => Promise<void>;
 	loadDkim: () => Promise<void>;
 	loadExchangers: () => Promise<void>;
+	loadBandwidth: () => Promise<void>;
+	loadBandwidthUsers: () => Promise<void>;
 };
 
 export function normalizeRoutePath(pathname: string): string {
@@ -52,6 +54,10 @@ export function getPageRefreshLoaders(
 			loaders.push(() => store.loadExchangers());
 		}
 		return loaders;
+	}
+
+	if (path === '/bandwidth') {
+		return [() => store.loadBandwidth(), () => store.loadBandwidthUsers()];
 	}
 
 	if (path === '/notice') {
