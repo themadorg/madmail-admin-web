@@ -6,6 +6,7 @@
   import ToggleSwitch from "$lib/components/ToggleSwitch.svelte";
   import Select from "$lib/components/Select.svelte";
   import OperatorWebhooks from "$lib/components/OperatorWebhooks.svelte";
+  import UnifiedPush from "$lib/components/UnifiedPush.svelte";
   import PageLoader from "$lib/components/PageLoader.svelte";
 
   function randomPath(): string {
@@ -60,6 +61,7 @@
 
 {#if store.settings}
   <OperatorWebhooks />
+  <UnifiedPush />
   {#snippet toggleRow(
     label: string,
     resource: string,
