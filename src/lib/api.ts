@@ -437,6 +437,45 @@ export interface ReloadResponse {
     message: string;
 }
 
+export interface BandwidthBytes {
+    bytes_in: number;
+    bytes_out: number;
+}
+
+/** Bytes per traffic category (`imap`, `smtp`, `federation`, `web`, …). */
+export type BandwidthByCategory = Record<string, BandwidthBytes>;
+
+export interface BandwidthDay extends BandwidthBytes {
+    /** UTC day, `YYYY-MM-DD`. */
+    day: string;
+    by_category: BandwidthByCategory;
+}
+
+/** `GET /admin/bandwidth`: totals of the current UTC month and a daily series. */
+export interface BandwidthResponse extends BandwidthBytes {
+    /** `YYYY-MM` */
+    month: string;
+    by_category: BandwidthByCategory;
+    since: string;
+    /** Days without traffic are left out. */
+    days: BandwidthDay[];
+}
+
+export interface BandwidthUser extends BandwidthBytes {
+    username: string;
+    by_category: BandwidthByCategory;
+}
+
+export type BandwidthMonth = 'current' | 'previous';
+
+/** `GET /admin/bandwidth/users`: accounts with the most traffic first. */
+export interface BandwidthUsersResponse {
+    month: string;
+    users: BandwidthUser[];
+    /** Every account with traffic that month, not only those returned. */
+    total_users: number;
+}
+
 export interface CreateAccountResponse {
     email: string;
     password: string;
@@ -544,6 +583,12 @@ export const api = {
     resetUserQuota: (c: ApiConfig, username: string) =>
         apiCall(c, '/admin/quota', 'DELETE', { username }),
     settings: (c: ApiConfig) => apiCall<AllSettings>(c, '/admin/settings'),
+
+    // Bandwidth
+    bandwidth: (c: ApiConfig, days: number) =>
+        apiCall<BandwidthResponse>(c, '/admin/bandwidth', 'GET', { days }),
+    bandwidthUsers: (c: ApiConfig, opts: { month: BandwidthMonth; limit: number; username?: string }) =>
+        apiCall<BandwidthUsersResponse>(c, '/admin/bandwidth/users', 'GET', opts),
 
     // Blocklist
     blocklist: (c: ApiConfig) => apiCall<BlocklistResponse>(c, '/admin/blocklist'),

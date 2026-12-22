@@ -1,0 +1,23 @@
+/* Series colors for the bandwidth chart, checked for color blindness in this order. */
+.bandwidth {
+  --bw-1: #338ced;
+  --bw-2: #e76624;
+  --bw-3: #00a888;
+  --bw-4: #d28e05;
+  --bw-5: #e24d8b;
+}
+
+:root[data-theme="light"] .bandwidth {
+  --bw-1: #257de0;
+  --bw-2: #f47230;
+  --bw-3: #00b894;
+  --bw-4: #f2a600;
+  --bw-5: #ee7fac;
+}
+
+.bandwidth [data-slot] { --bw-series: var(--th-text-2); }
+.bandwidth [data-slot="0"] { --bw-series: var(--bw-1); }
+.bandwidth [data-slot="1"] { --bw-series: var(--bw-2); }
+.bandwidth [data-slot="2"] { --bw-series: var(--bw-3); }
+.bandwidth [data-slot="3"] { --bw-series: var(--bw-4); }
+.bandwidth [data-slot="4"] { --bw-series: var(--bw-5); }

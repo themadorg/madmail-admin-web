@@ -50,6 +50,7 @@
   import { theme } from "$lib/stores/theme.svelte";
   import { serverCapabilities } from "$lib/stores/serverCapabilities.svelte";
   import {
+    ChartColumn,
     Mail,
     Plug,
     RefreshCw,
@@ -135,8 +136,16 @@
     { href: "/ports", key: "tab.ports", icon: Network },
     { href: "/accounts", key: "tab.accounts", icon: Users },
     { href: "/federation", key: "tab.federation", icon: GitBranch },
+    { href: "/bandwidth", key: "tab.bandwidth", icon: ChartColumn },
     { href: "/notice", key: "tab.notice", icon: Mail },
   ];
+
+  /** Servers without the bandwidth routes get no tab for them. */
+  let navItems = $derived(
+    NAV_ITEMS.filter(
+      (item) => item.href !== "/bandwidth" || store.bandwidthSupported,
+    ),
+  );
 
   // Saved servers from IndexedDB
   let savedServers = $state<SavedServer[]>([]);
@@ -248,7 +257,7 @@
 
   function updateTabIndicator() {
     if (!navTrackEl) return;
-    const active = NAV_ITEMS.find((item) =>
+    const active = navItems.find((item) =>
       isActive(item.href, $page.url.pathname),
     );
     if (!active) {
@@ -277,7 +286,7 @@
   function scrollActiveNavTabIntoView(smooth: boolean) {
     const root = navScrollEl;
     if (!root) return;
-    const active = NAV_ITEMS.find((item) =>
+    const active = navItems.find((item) =>
       isActive(item.href, $page.url.pathname),
     );
     if (!active) return;
@@ -305,7 +314,7 @@
       requestAnimationFrame(() => resolve());
     });
     updateTabIndicator();
-    const active = NAV_ITEMS.find((item) =>
+    const active = navItems.find((item) =>
       isActive(item.href, $page.url.pathname),
     );
     if (active && !linkRefs.get(active.href)) {
@@ -334,6 +343,14 @@
     if (!store.connected) return;
     const path = $page.url.pathname;
     untrack(() => prefetchRouteData(store, path));
+  });
+
+  /** Find out once per connection whether to show the Bandwidth tab. */
+  $effect(() => {
+    if (!store.connected) return;
+    untrack(() => {
+      if (!store.bandwidthLoading) void store.loadBandwidth();
+    });
   });
 
   /** In-app navigation: smooth scroll + slide indicator. */
@@ -1069,7 +1086,7 @@
             bind:this={navTrackEl}
             class="nav-track relative flex gap-0.5 min-w-max"
           >
-            {#each NAV_ITEMS as item}
+            {#each navItems as item (item.href)}
               <a
                 href="{base}{item.href}"
                 use:navLinkRef={item.href}
