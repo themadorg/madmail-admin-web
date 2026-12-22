@@ -560,7 +560,8 @@ class AdminState {
         if (res.version) this.serverVersion = res.version;
     }
 
-    async loadBandwidth() {
+    /** `probe`: only find out whether the server has these routes, without reporting errors. */
+    async loadBandwidth({ probe = false } = {}) {
         if (!this.connected) return;
         const request = ++this.bandwidthRequest;
         const days = this.bandwidthDays;
@@ -573,7 +574,9 @@ class AdminState {
                 this.bandwidthSupported = false;
                 return;
             }
-            this.notify(res.error, 'err');
+            // Any other error says nothing about support: show the tab, and let the page retry.
+            this.bandwidthSupported ??= true;
+            if (!probe) this.notify(res.error, 'err');
             return;
         }
         if (!res.data) return;
@@ -610,6 +613,8 @@ class AdminState {
         this.bandwidthUsers = null;
         this.bandwidthLoading = this.bandwidthUsersLoading = false;
         this.bandwidthUsername = '';
+        this.bandwidthMonth = 'current';
+        this.bandwidthUsersLimit = 50;
     }
 
     async loadEndpointOverrides() {

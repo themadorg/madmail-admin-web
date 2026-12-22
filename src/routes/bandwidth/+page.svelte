@@ -29,7 +29,7 @@
   const MAX_USERS = 500;
 
   let direction = $state<BandwidthDirection>("out");
-  let account = $state("");
+  let account = $state(store.bandwidthUsername);
 
   let site = $derived(store.bandwidth);
   let users = $derived(store.bandwidthUsers);

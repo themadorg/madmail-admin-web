@@ -349,7 +349,7 @@
   $effect(() => {
     if (!store.connected) return;
     untrack(() => {
-      if (!store.bandwidthLoading) void store.loadBandwidth();
+      if (!store.bandwidthLoading) void store.loadBandwidth({ probe: true });
     });
   });
 
