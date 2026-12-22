@@ -99,6 +99,7 @@ export interface MessageRetentionSummary {
 
 /** Delta Chat push (`GET /admin/status`, `/admin/overview`, `/admin/services/push`). */
 export interface PushSummary {
+    notify_url?: string;
     enabled: boolean;
     /** `auto` (default), `on`, or `off` */
     mode?: string;
@@ -198,6 +199,7 @@ export interface AllSettings {
     iroh_enabled: string;
     push_enabled: string;
     push_mode: string;
+    push_notify_url?: string;
     ss_enabled: string;
     auto_purge_seen_enabled: string;
     message_retention_enabled: string;
@@ -555,6 +557,8 @@ export const api = {
         apiCall<{ unblocked: number; errors?: string[] }>(c, '/admin/blocklist', 'PATCH', { action: 'delete_all' }),
 
     // Toggles
+    configurePush: (c: ApiConfig, notify_url: string) =>
+        apiCall<{ notify_url: string }>(c, '/admin/services/push', 'POST', { action: 'configure', notify_url }),
     getToggle: (c: ApiConfig, resource: string) =>
         apiCall<ToggleStatus>(c, resource),
     setToggle: (c: ApiConfig, resource: string, action: string) =>

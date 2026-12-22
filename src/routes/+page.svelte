@@ -576,8 +576,8 @@
           {/if}
         </p>
         {#if pushApiAvailable}
-          <p class="text-[10px] text-text-2/80 font-mono mt-1">
-            {_("push.notify_target")}
+          <p class="text-[10px] text-text-2/80 font-mono break-all mt-1">
+            {store.overview?.push?.notify_url ?? store.settings?.push_notify_url ?? _("push.notify_target")}
           </p>
         {/if}
       </div>

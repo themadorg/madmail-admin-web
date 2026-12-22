@@ -158,10 +158,12 @@ const translations: Record<Locale, Record<string, string>> = {
         'svc.turn': 'TURN',
         'svc.iroh': 'Iroh Relay',
         'svc.push': 'Push notifications (XDELTAPUSH)',
+        'push.configure': 'Configure push proxy',
+        'push.proxy_help': 'All devices use this proxy. UnifiedPush needs a compatible client and a trusted Web Push notifier with matching keys. Leave blank to restore the default.',
         'push.on_hint':
-            'On — POSTs encrypted device tokens to notifications.delta.chat when new mail arrives (auto-disables after 5 proxy failures)',
+            'On — POSTs encrypted device tokens to the push proxy when new mail arrives (auto-disables after 5 proxy failures)',
         'push.off_hint':
-            'Off by default — no requests to notifications.delta.chat; XDELTAPUSH and device token registration disabled',
+            'Off by default — no requests to the push proxy; XDELTAPUSH and device token registration disabled',
         'push.unsupported':
             'Requires a newer madmail server (push stats are not in /admin/status).',
         'push.notify_target': 'Sends to notifications.delta.chat',
@@ -771,10 +773,12 @@ const translations: Record<Locale, Record<string, string>> = {
         'svc.turn': 'TURN',
         'svc.iroh': 'رله Iroh',
         'svc.push': 'اعلان‌های فوری (XDELTAPUSH)',
+        'push.configure': 'تنظیم پراکسی اعلان',
+        'push.proxy_help': 'همهٔ دستگاه‌ها از این پراکسی استفاده می‌کنند. UnifiedPush به کلاینت سازگار و سرویس Web Push مورد اعتماد با کلیدهای منطبق نیاز دارد. برای بازگرداندن پیش‌فرض خالی بگذارید.',
         'push.on_hint':
-            'روشن — توکن‌های رمزنگاری‌شده با ورود ایمیل جدید به notifications.delta.chat ارسال می‌شود',
+            'روشن — توکن‌های رمزنگاری‌شده با ورود ایمیل جدید به پراکسی اعلان ارسال می‌شود',
         'push.off_hint':
-            'خاموش (پیش‌فرض) — بدون درخواست به notifications.delta.chat',
+            'خاموش (پیش‌فرض) — بدون درخواست به پراکسی اعلان',
         'push.notify_target': 'ارسال به notifications.delta.chat',
         'push.unsupported':
             'نیاز به سرور madmail جدیدتر (آمار push در /admin/status نیست).',
@@ -1348,10 +1352,12 @@ const translations: Record<Locale, Record<string, string>> = {
         'svc.turn': 'TURN',
         'svc.iroh': 'Relé Iroh',
         'svc.push': 'Notificaciones push (XDELTAPUSH)',
+        'push.configure': 'Configurar proxy de notificaciones',
+        'push.proxy_help': 'Todos los dispositivos usarán este proxy. UnifiedPush requiere un cliente compatible y un notificador Web Push de confianza con claves correspondientes. Deja el campo vacío para restablecer el valor predeterminado.',
         'push.on_hint':
-            'Activo — envía tokens cifrados a notifications.delta.chat con correo nuevo',
+            'Activo — envía tokens cifrados a el proxy con correo nuevo',
         'push.off_hint':
-            'Inactivo por defecto — sin solicitudes a notifications.delta.chat',
+            'Inactivo por defecto — sin solicitudes a el proxy',
         'push.notify_target': 'Envía a notifications.delta.chat',
         'push.unsupported':
             'Requiere un servidor madmail más nuevo (las estadísticas push no están en /admin/status).',
@@ -1927,10 +1933,12 @@ const translations: Record<Locale, Record<string, string>> = {
         'svc.turn': 'TURN',
         'svc.iroh': 'Реле Iroh',
         'svc.push': 'Push-уведомления (XDELTAPUSH)',
+        'push.configure': 'Настроить прокси уведомлений',
+        'push.proxy_help': 'Этот прокси используется для всех устройств. Для UnifiedPush нужны совместимый клиент и доверенный сервер Web Push с соответствующими ключами. Оставьте поле пустым для сброса.',
         'push.on_hint':
-            'Вкл. — отправляет токены на notifications.delta.chat при новой почте',
+            'Вкл. — отправляет токены на прокси уведомлений при новой почте',
         'push.off_hint':
-            'Выкл. по умолчанию — без запросов к notifications.delta.chat',
+            'Выкл. по умолчанию — без запросов к прокси уведомлений',
         'push.notify_target': 'Отправка на notifications.delta.chat',
         'push.unsupported':
             'Требуется более новый сервер madmail (статистика push отсутствует в /admin/status).',

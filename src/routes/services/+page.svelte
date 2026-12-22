@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { api } from "$lib/api";
   import { store } from "$lib/state.svelte";
   import { t, getLocale } from "$lib/i18n";
   import { Pencil, RotateCcw, Dice5 } from "lucide-svelte";
@@ -31,6 +32,26 @@
   function _(key: string, params?: Record<string, string>): string {
     void locale;
     return t(key, params);
+  }
+
+  let editingProxy = $state(false);
+  let proxyUrl = $state("");
+  async function saveProxy(event: SubmitEvent) {
+    event.preventDefault();
+    if (isWorking || !store.settings) return;
+    store.busy = true;
+    try {
+      const result = await api.configurePush(store.cfg(), proxyUrl.trim());
+      if (result.error || !result.data) {
+        store.notify(result.error || _("push.unsupported"), "err");
+        return;
+      }
+      store.settings.push_notify_url = result.data.notify_url;
+      if (store.overview?.push) store.overview.push.notify_url = result.data.notify_url;
+      editingProxy = false;
+    } finally {
+      store.busy = false;
+    }
   }
 
   let isWorking = $derived(store.refreshing || store.busy || store.reloading);
@@ -239,9 +260,32 @@
             ? _("push.on_hint")
             : _("push.off_hint")}
         </p>
-        <p class="text-[10px] text-text-2/80 font-mono mt-0.5">
-          {_("push.notify_target")}
+        <p class="text-[10px] text-text-2/80 font-mono break-all mt-0.5">
+          {store.settings?.push_notify_url ?? _("push.notify_target")}
         </p>
+        {#if store.settings.push_notify_url !== undefined}
+          {#if editingProxy}
+            <form class="mt-3 space-y-2 text-xs" onsubmit={saveProxy}>
+              <label class="block">
+                {_("push.configure")}
+                <input type="url" dir="ltr" bind:value={proxyUrl} maxlength="2048"
+                  placeholder="https://notifications.delta.chat/notify"
+                  class="mt-1 w-full rounded border border-border bg-transparent px-2 py-2 text-xs" />
+              </label>
+              <p class="text-text-2">{_("push.proxy_help")}</p>
+              <div class="flex gap-2">
+                <button disabled={isWorking} class="rounded bg-accent px-3 py-2 text-white">{_("action.save")}</button>
+                <button type="button" disabled={isWorking} onclick={() => editingProxy = false}>{_("action.cancel")}</button>
+              </div>
+            </form>
+          {:else}
+            <button type="button" class="mt-2 rounded border border-border px-3 py-2 text-xs disabled:opacity-50"
+              disabled={isWorking || store.isProtected("push_mode") || store.isProtected("push_enabled")}
+              onclick={() => { proxyUrl = store.settings?.push_notify_url ?? ""; editingProxy = true; }}>
+              {_("push.configure")}
+            </button>
+          {/if}
+        {/if}
       </div>
       <ToggleSwitch
         checked={store.pushRuntimeEnabled()}
